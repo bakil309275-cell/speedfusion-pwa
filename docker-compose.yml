@@ -1,0 +1,73 @@
+version: "3.9"
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-alaisai}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_now}
+      POSTGRES_DB: ${POSTGRES_DB:-alaisai_cloud}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-alaisai}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [cloudnet]
+
+  api:
+    build: ./api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: postgres://${POSTGRES_USER:-alaisai}:${POSTGRES_PASSWORD:-change_me_now}@db:5432/${POSTGRES_DB:-alaisai_cloud}
+      JWT_SECRET: ${JWT_SECRET:-super_secret_change_me}
+      RCLONE_API_URL: http://rclone:5572
+      RCLONE_API_USER: ${RCLONE_API_USER:-admin}
+      RCLONE_API_PASS: ${RCLONE_API_PASS:-rclone_pass}
+    volumes:
+      - projects_data:/data/projects
+    ports:
+      - "3000:3000"
+    networks: [cloudnet]
+
+  web:
+    build: ./web
+    restart: unless-stopped
+    depends_on: [api]
+    volumes:
+      - projects_data:/data/projects:ro
+    ports:
+      - "8080:80"
+    networks: [cloudnet]
+
+  rclone:
+    image: rclone/rclone:latest
+    restart: unless-stopped
+    command: >
+      rcd --rc-addr :5572
+      --rc-user ${RCLONE_API_USER:-admin}
+      --rc-pass ${RCLONE_API_PASS:-rclone_pass}
+      --rc-serve
+      --config /config/rclone/rclone.conf
+    volumes:
+      - ./rclone/rclone.conf:/config/rclone/rclone.conf:ro
+      - rclone_data:/data
+    ports:
+      - "5572:5572"
+    networks: [cloudnet]
+
+volumes:
+  projects_data:
+  pgdata:
+  rclone_data:
+
+networks:
+  cloudnet:
+    driver: bridge
